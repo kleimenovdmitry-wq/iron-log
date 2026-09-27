@@ -43,6 +43,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .check-ind.done{color:#fff;opacity:1}
 .add-set-btn{background:none;border:1px dashed #333;border-radius:6px;padding:6px;color:#555;font-size:11px;cursor:pointer;width:100%;margin-top:4px}
 .del-set-btn{width:28px;height:28px;border-radius:7px;border:none;background:#252525;color:#555;font-size:14px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.check-row-btn{flex:1;border:1.5px solid #333;border-radius:8px;padding:12px;font-size:14px;font-weight:600;text-align:center;cursor:pointer;transition:all 0.2s}
+.check-row-btn:active{transform:scale(0.98)}
 .ex-actions{display:flex;gap:6px;margin-top:8px}
 .del-ex-btn{background:#252525;border:none;border-radius:6px;padding:6px 10px;color:#E74C3C;font-size:11px;cursor:pointer}
 .add-ex-btn{background:#1A1A1A;border:1px dashed #333;border-radius:12px;padding:12px;color:#555;font-size:13px;cursor:pointer;width:100%;text-align:center;margin-top:4px}
@@ -167,6 +169,8 @@ const CATALOG={
 {name:"Обратные разведения в тренажёре",muscle:"Задн. дельты"},
 ],
 "Воркаут (собств. вес)":[
+{name:"Зарядка",muscle:"Разминка",checkonly:true},
+{name:"Сурья Намаскар",muscle:"Йога",rounds:true},
 {name:"Приседания (не ниже параллели)",muscle:"Ноги",bodyweight:true},
 {name:"Отжимания",muscle:"Грудь",bodyweight:true},
 {name:"Отжимания Тайсона",muscle:"Грудь/плечи",bodyweight:true},
@@ -209,8 +213,8 @@ D:{name:"Воркаут",icon:"🤸",color:"#8E44AD",exercises:[]}
 };
 
 const SKEY="iron-log-v2";
-const APP_VERSION="v1.5";
-const APP_DATE="7 июл 2026";
+const APP_VERSION="v1.6";
+const APP_DATE="27 сен 2026";
 let data={sessions:[],startDate:today()};
 let view="home";
 let activeType=null;
@@ -247,9 +251,9 @@ function getExName(exId){
 // First check current workout exercises
 const allDefs=getAllExDefs();
 const def=allDefs.find(e=>e.id===exId);
-if(def)return{name:def.name,cardio:!!def.cardio,bodyweight:!!def.bodyweight};
+if(def)return{name:def.name,cardio:!!def.cardio,bodyweight:!!def.bodyweight,checkonly:!!def.checkonly,rounds:!!def.rounds};
 // Then check custom names map
-if(customExNames[exId])return{name:customExNames[exId].name,cardio:!!customExNames[exId].cardio,bodyweight:!!customExNames[exId].bodyweight};
+if(customExNames[exId])return{name:customExNames[exId].name,cardio:!!customExNames[exId].cardio,bodyweight:!!customExNames[exId].bodyweight,checkonly:!!customExNames[exId].checkonly,rounds:!!customExNames[exId].rounds};
 if(RETIRED[exId])return{name:RETIRED[exId].name,cardio:false,bodyweight:true};
 return{name:exId,cardio:false,bodyweight:false};
 }
@@ -317,17 +321,28 @@ if(!sessionData[ex.id])continue;
 const lw=lastWeight(ex.id);
 const isCardio=!!ex.cardio;
 const isBw=!!ex.bodyweight;
+const isCheck=!!ex.checkonly;
+const isRounds=!!ex.rounds;
+const noWeight=isBw||isCheck||isRounds;
 const unit=isCardio?"км/ч":(isBw?"":"кг");
-const runit=isCardio?"мин":"раз";
-const phW=isCardio?"км/ч":(isBw?"—":"кг");
+const runit=isCardio?"мин":(isRounds?"кругов":"раз");
+const phW=isCardio?"км/ч":"кг";
+let sub;
+if(isCheck)sub="отметка о выполнении";
+else if(isRounds)sub="кол-во кругов";
+else sub=`${ex.sets}×${ex.reps}${isBw?' (собств. вес)':''}`;
 h+=`<div class="exercise-card"><div class="ex-header"><div><div class="ex-name">${ex.name}</div>
-<div class="ex-muscle">${ex.muscle?ex.muscle+' · ':''}${ex.sets}×${ex.reps}${isBw?' (собств. вес)':''}</div></div>`;
-if(lw&&!isBw)h+=`<div class="last-weight">Прошлый: ${lw} ${unit}</div>`;
+<div class="ex-muscle">${ex.muscle?ex.muscle+' · ':''}${sub}</div></div>`;
+if(lw&&!noWeight)h+=`<div class="last-weight">Прошлый: ${lw} ${unit}</div>`;
 h+=`</div><div class="sets-grid">`;
 sessionData[ex.id].sets.forEach((s,i)=>{
 const isDone=s.done;
+if(isCheck){
+h+=`<div class="set-row"><div class="check-row-btn" onclick="toggleCheck('${ex.id}',${i})" style="border-color:${isDone?wo.color:'#333'};background:${isDone?wo.color:'transparent'};color:${isDone?'#fff':'#888'}">${isDone?'✓ Выполнено':'Отметить выполнение'}</div></div>`;
+return;
+}
 h+=`<div class="set-row"><div class="set-num">${i+1}</div>`;
-if(!isBw){
+if(!noWeight){
 h+=`<input type="number" inputmode="decimal" placeholder="${phW}" value="${s.weight}" class="set-input" onchange="updSet('${ex.id}',${i},'weight',this.value)">`;
 }
 h+=`<input type="number" inputmode="numeric" placeholder="${runit}" value="${s.reps}" class="set-input" onchange="updSet('${ex.id}',${i},'reps',this.value)">
@@ -335,7 +350,7 @@ h+=`<input type="number" inputmode="numeric" placeholder="${runit}" value="${s.r
 <div class="del-set-btn" onclick="confirmDelSet('${ex.id}',${i})">−</div></div>`;
 });
 h+=`</div>`;
-h+=`<div class="add-set-btn" onclick="addSet('${ex.id}')">+ подход</div>`;
+if(!isCheck)h+=`<div class="add-set-btn" onclick="addSet('${ex.id}')">+ подход</div>`;
 h+=`<div class="ex-actions"><div class="del-ex-btn" onclick="confirmDelEx('${ex.id}')">Удалить упражнение</div></div>`;
 h+=`</div>`;
 }
@@ -354,7 +369,7 @@ if(activeType==="D"){
 // Flat list of bodyweight exercises for Workout
 h+=`<div class="catalog-items">`;
 CATALOG["Воркаут (собств. вес)"].forEach(ex=>{
-h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight})">
+h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight},${!!ex.checkonly},${!!ex.rounds})">
 <span>${ex.name}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
 });
 h+=`</div>`;
@@ -367,7 +382,7 @@ h+=`<div class="catalog-group">
 if(isOpen){
 h+=`<div class="catalog-items">`;
 exercises.forEach(ex=>{
-h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight})">
+h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight},${!!ex.checkonly},${!!ex.rounds})">
 <span>${ex.name}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
 });
 h+=`</div>`;
@@ -434,6 +449,8 @@ for(const[exId,exData]of Object.entries(s.exercises)){
 const exInfo=getExName(exId);
 const exName=exInfo.name;
 const isCardio=exInfo.cardio;
+const isCheck=exInfo.checkonly;
+const isRounds=exInfo.rounds;
 const wUnit=isCardio?"км/ч":"кг";const rUnit=isCardio?"мин":"×";
 const doneSetsEx=exData.sets.filter(st=>st.done);
 if(!doneSetsEx.length)continue;
@@ -445,7 +462,11 @@ h+=`<div class="history-ex-item"><div class="history-ex-name">${exName}`;
 if(delta!==null&&delta!==0)h+=` <span class="history-delta" style="color:${delta>0?'#27AE60':'#E74C3C'}">${delta>0?'+'+delta:delta} ${wUnit}</span>`;
 h+=`</div><div class="history-sets-row">`;
 exData.sets.forEach(st=>{
-h+=`<div class="history-set-badge" style="opacity:${st.done?1:0.35}">${st.weight?st.weight+wUnit:'—'}${st.reps?' '+rUnit+st.reps:''}</div>`;
+let badge;
+if(isCheck)badge='✓ выполнено';
+else if(isRounds)badge=(st.reps||'—')+' кругов';
+else badge=`${st.weight?st.weight+wUnit:'—'}${st.reps?' '+rUnit+st.reps:''}`;
+h+=`<div class="history-set-badge" style="opacity:${st.done?1:0.35}">${badge}</div>`;
 });
 h+=`</div></div>`;
 }
@@ -463,12 +484,18 @@ function updSet(exId,idx,field,val){
 sessionData[exId].sets[idx][field]=val;
 const s=sessionData[exId].sets[idx];
 const ex=WORKOUTS[activeType].exercises.find(e=>e.id===exId);
-const isBw=ex&&ex.bodyweight;
-if(isBw){
+const repsOnly=ex&&(ex.bodyweight||ex.rounds);
+if(repsOnly){
 s.done=s.reps!=="";
 }else{
 s.done=s.weight!==""&&s.reps!=="";
 }
+render();
+}
+
+function toggleCheck(exId,idx){
+const s=sessionData[exId].sets[idx];
+s.done=!s.done;
 render();
 }
 
@@ -477,7 +504,7 @@ function finishWorkout(){
 const wo=WORKOUTS[activeType];
 wo.exercises.forEach(ex=>{
 if(ex.id.startsWith("custom_")){
-customExNames[ex.id]={name:ex.name,cardio:!!ex.cardio,bodyweight:!!ex.bodyweight};
+customExNames[ex.id]={name:ex.name,cardio:!!ex.cardio,bodyweight:!!ex.bodyweight,checkonly:!!ex.checkonly,rounds:!!ex.rounds};
 }
 });
 data.sessions.push({date:today(),type:activeType,exercises:JSON.parse(JSON.stringify(sessionData)),ts:Date.now()});
@@ -508,13 +535,15 @@ delete sessionData[exId];
 });
 }
 
-function addFromCatalog(name,muscle,isCardio,isBw){
+function addFromCatalog(name,muscle,isCardio,isBw,isCheck,isRounds){
 const id="custom_"+Date.now();
 const wo=WORKOUTS[activeType];
-const newEx={id:id,name:name,sets:3,reps:isCardio?"8-10 мин":"10",muscle:muscle,cardio:isCardio,bodyweight:isBw};
+const nSets=(isCheck||isRounds)?1:3;
+const rep=isCardio?"8-10 мин":(isRounds?"12":(isCheck?"":"10"));
+const newEx={id:id,name:name,sets:nSets,reps:rep,muscle:muscle,cardio:isCardio,bodyweight:isBw,checkonly:isCheck,rounds:isRounds};
 wo.exercises.push(newEx);
-sessionData[id]={sets:Array.from({length:3},()=>({weight:"",reps:"",done:false}))};
-customExNames[id]={name:name,cardio:isCardio,bodyweight:isBw};
+sessionData[id]={sets:Array.from({length:nSets},()=>({weight:"",reps:"",done:false}))};
+customExNames[id]={name:name,cardio:isCardio,bodyweight:isBw,checkonly:isCheck,rounds:isRounds};
 save();
 showCatalog=false;showCustomInput=false;render();
 }
@@ -523,7 +552,7 @@ function addCustomFromCatalog(){
 const inp=document.getElementById("custom-ex-input");
 const name=(inp?inp.value:"").trim();
 if(!name)return;
-addFromCatalog(name,"",false,false);
+addFromCatalog(name,"",false,false,false,false);
 }
 
 load();render();
