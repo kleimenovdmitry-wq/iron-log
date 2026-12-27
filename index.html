@@ -222,8 +222,8 @@ D:{name:"Воркаут",icon:"🤸",color:"#8E44AD",exercises:[]}
 };
 
 const SKEY="iron-log-v2";
-const APP_VERSION="v1.7";
-const APP_DATE="27 сен 2026";
+const APP_VERSION="v1.8";
+const APP_DATE="27 дек 2026";
 let data={sessions:[],startDate:today()};
 let view="home";
 let activeType=null;
@@ -237,6 +237,9 @@ let showImport=false;
 
 // Map to store custom exercise names for history lookup
 let customExNames={};
+const templates=JSON.parse(JSON.stringify(WORKOUTS));
+let draftId=null,storageError="",showExport=false,storageBlocked=false;
+const PREIMPORT="iron-log-preimport-v1";
 
 // Retired built-in exercises — kept only so old history stays readable
 const RETIRED={
@@ -246,14 +249,36 @@ c7:{name:"Подъём ног в висе"}
 };
 
 function getAllExDefs(){
-const defs=[...WORKOUTS.A.exercises,...WORKOUTS.B.exercises,...WORKOUTS.C.exercises,...WORKOUTS.D.exercises];
+const defs=[...templates.A.exercises,...templates.B.exercises,...templates.C.exercises,...templates.D.exercises];
 return defs;
 }
 
-function today(){return new Date().toISOString().split("T")[0]}
+function today(d=new Date()){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+const clone=x=>JSON.parse(JSON.stringify(x));
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dict=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const safeId=x=>typeof x==="string"&&/^[A-Za-z0-9_-]+$/.test(x)&&!["__proto__","constructor","prototype"].includes(x);
+const validDate=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x))&&new Date(x+"T00:00:00Z").toISOString().slice(0,10)===x;
+const numeric=x=>x===""||(typeof x==="string"||typeof x==="number")&&String(x).trim()!==""&&Number.isFinite(Number(x));
+const validSets=x=>dict(x)&&Array.isArray(x.sets)&&x.sets.length>0&&x.sets.every(t=>dict(t)&&numeric(t.weight)&&numeric(t.reps)&&typeof t.done==="boolean");
+const validExercises=x=>dict(x)&&Object.entries(x).every(([k,v])=>safeId(k)&&validSets(v));
+const validNames=x=>dict(x)&&Object.entries(x).every(([k,v])=>safeId(k)&&dict(v)&&typeof v.name==="string"&&["cardio","bodyweight","checkonly","rounds"].every(f=>v[f]===undefined||typeof v[f]==="boolean"));
+function validDraft(d){return d==null||dict(d)&&safeId(d.id)&&validDate(d.date)&&Object.hasOwn(templates,d.type)&&validExercises(d.exercises)&&Array.isArray(d.defs)&&d.defs.every(x=>dict(x)&&safeId(x.id)&&typeof x.name==="string"&&typeof x.reps==="string"&&typeof x.muscle==="string"&&Number.isInteger(x.sets)&&x.sets>0)&&new Set(d.defs.map(x=>x.id)).size===d.defs.length&&d.defs.length===Object.keys(d.exercises).length&&d.defs.every(x=>Object.hasOwn(d.exercises,x.id))}
+function validData(d,n){return dict(d)&&validDate(d.startDate)&&Array.isArray(d.sessions)&&validNames(n)&&d.sessions.every(x=>dict(x)&&validDate(x.date)&&Object.hasOwn(templates,x.type)&&Number.isSafeInteger(x.ts)&&Math.abs(x.ts)<=8640000000000000&&(x.id===undefined||safeId(x.id))&&validExercises(x.exercises))&&validDraft(d.draft)}
+function withIds(d){const used=new Set();d.sessions.forEach(s=>{let id=s.id||"legacy-"+s.ts+"-"+s.type;let base=id,i=1;while(used.has(id))id=base+"-"+(++i);s.id=id;used.add(id)});return d}
+function newId(){return "s-"+Date.now()+"-"+Math.random().toString(36).slice(2,12)}
 function fmtDate(s){const d=new Date(s+"T12:00:00");const dd=["Вс","Пн","Вт","Ср","Чт","Пт","Сб"];const mm=["янв","фев","мар","апр","мая","июн","июл","авг","сен","окт","ноя","дек"];return dd[d.getDay()]+", "+d.getDate()+" "+mm[d.getMonth()]}
-function load(){try{const s=localStorage.getItem(SKEY);if(s)data=JSON.parse(s);const cn=localStorage.getItem("iron-log-custom-names");if(cn)customExNames=JSON.parse(cn)}catch(e){}}
-function save(){try{localStorage.setItem(SKEY,JSON.stringify(data));localStorage.setItem("iron-log-custom-names",JSON.stringify(customExNames))}catch(e){}}
+function load(){try{const s=localStorage.getItem(SKEY);const d=s?JSON.parse(s):data;const cn=localStorage.getItem("iron-log-custom-names");const n=d.customExNames??(cn?JSON.parse(cn):{});if(!validData(d,n))throw Error("invalid storage");data=withIds(d);customExNames=n}catch(e){storageBlocked=true;storageError="Не удалось прочитать локальные данные. Запись заблокирована: не удаляйте данные браузера."}}
+function save(next=data,names=customExNames){
+ if(storageBlocked){alert(storageError);return false}
+ if(!validData(next,names)){storageError="Не удалось сохранить: некорректные данные.";alert(storageError);return false}
+ try{const payload={...next,customExNames:clone(names)};const json=JSON.stringify(payload);localStorage.setItem(SKEY,json);if(localStorage.getItem(SKEY)!==json)throw Error("verify");data=payload;customExNames=clone(names);storageError="";return true}
+ catch(e){storageError="Не удалось сохранить данные. Не закрывайте приложение; освободите место и повторите действие.";alert(storageError);return false}
+}
+function saveDraft(){if(!activeType||!draftId)return false;return save({...data,draft:{id:draftId,date:data.draft?.id===draftId?data.draft.date:today(),type:activeType,defs:clone(WORKOUTS[activeType].exercises),exercises:clone(sessionData)}})}
+function resumeDraft(){const d=data.draft;if(!d)return;activeType=d.type;draftId=d.id;WORKOUTS[d.type].exercises=clone(d.defs);sessionData=clone(d.exercises);view="session";render()}
+function discardDraft(){showConfirm("Удалить незавершённую тренировку?",()=>{if(save({...data,draft:null})){draftId=null;activeType=null;view="home"}})}
+
 function nextType(){const rot=data.sessions.filter(s=>s.type!=="D");if(!rot.length)return"A";const l=rot[rot.length-1].type;return l==="A"?"B":l==="B"?"C":"A"}
 function lastWeight(exId){for(let i=data.sessions.length-1;i>=0;i--){const s=data.sessions[i];if(s.exercises[exId]){const st=s.exercises[exId].sets.filter(x=>x.weight).pop();if(st)return st.weight}}return null}
 
@@ -263,8 +288,8 @@ const allDefs=getAllExDefs();
 const def=allDefs.find(e=>e.id===exId);
 if(def)return{name:def.name,cardio:!!def.cardio,bodyweight:!!def.bodyweight,checkonly:!!def.checkonly,rounds:!!def.rounds};
 // Then check custom names map
-if(customExNames[exId])return{name:customExNames[exId].name,cardio:!!customExNames[exId].cardio,bodyweight:!!customExNames[exId].bodyweight,checkonly:!!customExNames[exId].checkonly,rounds:!!customExNames[exId].rounds};
-if(RETIRED[exId])return{name:RETIRED[exId].name,cardio:false,bodyweight:true};
+if(Object.hasOwn(customExNames,exId))return{name:customExNames[exId].name,cardio:!!customExNames[exId].cardio,bodyweight:!!customExNames[exId].bodyweight,checkonly:!!customExNames[exId].checkonly,rounds:!!customExNames[exId].rounds};
+if(Object.hasOwn(RETIRED,exId))return{name:RETIRED[exId].name,cardio:false,bodyweight:true};
 return{name:exId,cardio:false,bodyweight:false};
 }
 
@@ -284,7 +309,7 @@ else if(view==="history")html=renderHistory();
 if(confirmAction){
 html+=`<div class="confirm-overlay" onclick="confirmAction=null;render()">
 <div class="confirm-box" onclick="event.stopPropagation()">
-<div class="confirm-text">${confirmAction.text}</div>
+<div class="confirm-text">${esc(confirmAction.text)}</div>
 <div class="confirm-btns">
 <div class="confirm-no" onclick="confirmAction=null;render()">Нет</div>
 <div class="confirm-yes" onclick="confirmAction.onYes();confirmAction=null;render()">Да</div>
@@ -306,6 +331,11 @@ html+=`<div class="catalog-overlay" onclick="showImport=false;render()">
 <div class="import-load-btn" onclick="importFromText()">Загрузить</div>
 </div></div>`;
 }
+if(storageError)html='<div style="padding:12px;background:#7b2424;color:white" role="alert">'+esc(storageError)+'</div>'+html;
+if(showExport){
+ const now=today(), first=now.slice(0,7)+"-01";const p=new Date();p.setDate(0);const end=today(p),start=end.slice(0,7)+"-01";
+ html+=`<div class="catalog-overlay" onclick="showExport=false;render()"><div class="import-panel" onclick="event.stopPropagation()"><div class="import-title"><span>Экспорт данных</span><div class="catalog-close" onclick="showExport=false;render()">✕</div></div><div class="import-hint">JSON — полный резервный файл, включая черновик. CSV — подходы за выбранный период для анализа.</div><div class="import-file-btn" onclick="exportData()">Полный бэкап JSON</div><div class="import-file-btn" onclick="exportCsv('${first}','${now}')">CSV: текущий месяц</div><div class="import-file-btn" onclick="exportCsv('${start}','${end}')">CSV: прошлый месяц</div><div class="import-file-btn" onclick="exportCsv()">CSV: вся история</div><div style="display:flex;gap:6px;flex-wrap:wrap"><label>С <input type="date" id="csv-from" value="${first}"></label><label>По <input type="date" id="csv-to" value="${now}"></label></div><div class="import-load-btn" onclick="exportCsv(document.getElementById('csv-from').value,document.getElementById('csv-to').value)">CSV за период</div>${hasPreviousBackup()?'<div class="import-file-btn" onclick="exportPrevious()">Бэкап до последнего импорта</div>':''}</div></div>`;
+}
 app.innerHTML=html;
 if(showCatalog&&showCustomInput){const inp=document.getElementById("custom-ex-input");if(inp)inp.focus()}
 }
@@ -315,6 +345,7 @@ const now=Date.now();const weekAgo=now-7*864e5;
 const done={A:false,B:false,C:false,D:false};
 data.sessions.forEach(s=>{if(s.ts>weekAgo)done[s.type]=true});
 let h=`<div class="header"><div><div class="logo">IRON LOG</div><div class="app-version">${APP_VERSION} · ${APP_DATE}</div></div></div>`;
+if(data.draft)h+=`<div class="history-btn" onclick="resumeDraft()">▶ Продолжить тренировку (${WORKOUTS[data.draft.type].name})</div><div class="backup-btn" onclick="discardDraft()">Удалить черновик</div>`;
 h+=`<div class="workout-grid">`;
 for(const k of ["A","B","C","D"]){
 const v=WORKOUTS[k];
@@ -325,7 +356,7 @@ h+=`<div class="workout-card" style="border-top:3px solid ${v.color}" onclick="s
 h+=`</div>`;
 h+=`<div class="history-btn" onclick="goHistory()">📋 История тренировок</div>`;
 h+=`<div class="backup-row">
-<div class="backup-btn" onclick="exportData()">⬆️ Экспорт</div>
+<div class="backup-btn" onclick="showExport=true;render()">⬆️ Экспорт</div>
 <div class="backup-btn" onclick="showImport=true;render()">⬇️ Импорт</div></div>`;
 return h;
 }
@@ -356,9 +387,9 @@ let sub;
 if(isCheck)sub="отметка о выполнении";
 else if(isRounds)sub="кол-во кругов";
 else sub=`${ex.sets}×${ex.reps}${isBw?' (собств. вес)':''}`;
-h+=`<div class="exercise-card"><div class="ex-header"><div><div class="ex-name">${ex.name}</div>
-<div class="ex-muscle">${ex.muscle?ex.muscle+' · ':''}${sub}</div></div>`;
-if(lw&&!noWeight)h+=`<div class="last-weight">Прошлый: ${lw} ${unit}</div>`;
+h+=`<div class="exercise-card"><div class="ex-header"><div><div class="ex-name">${esc(ex.name)}</div>
+<div class="ex-muscle">${ex.muscle?esc(ex.muscle)+' · ':''}${esc(sub)}</div></div>`;
+if(lw&&!noWeight)h+=`<div class="last-weight">Прошлый: ${esc(lw)} ${unit}</div>`;
 h+=`</div><div class="sets-grid">`;
 sessionData[ex.id].sets.forEach((s,i)=>{
 const isDone=s.done;
@@ -368,9 +399,9 @@ return;
 }
 h+=`<div class="set-row"><div class="set-num">${i+1}</div>`;
 if(!noWeight){
-h+=`<input type="number" inputmode="decimal" placeholder="${phW}" value="${s.weight}" class="set-input" onchange="updSet('${ex.id}',${i},'weight',this.value)">`;
+h+=`<input type="number" inputmode="decimal" placeholder="${phW}" value="${esc(s.weight)}" class="set-input" oninput="updSet('${ex.id}',${i},'weight',this.value)">`;
 }
-h+=`<input type="number" inputmode="numeric" placeholder="${runit}" value="${s.reps}" class="set-input" onchange="updSet('${ex.id}',${i},'reps',this.value)">
+h+=`<input type="number" inputmode="numeric" placeholder="${runit}" value="${esc(s.reps)}" class="set-input" oninput="updSet('${ex.id}',${i},'reps',this.value)">
 <div class="check-ind${isDone?' done':''}" style="background:${isDone?wo.color:'transparent'};border-color:${isDone?wo.color:'#333'};color:${isDone?'#fff':'#333'}">${isDone?'✓':'○'}</div>
 <div class="del-set-btn" onclick="confirmDelSet('${ex.id}',${i})">−</div></div>`;
 });
@@ -395,7 +426,7 @@ if(activeType==="D"){
 h+=`<div class="catalog-items">`;
 CATALOG["Воркаут (собств. вес)"].forEach(ex=>{
 h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight},${!!ex.checkonly},${!!ex.rounds})">
-<span>${ex.name}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
+<span>${esc(ex.name)}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
 });
 h+=`</div>`;
 }else{
@@ -408,7 +439,7 @@ if(isOpen){
 h+=`<div class="catalog-items">`;
 exercises.forEach(ex=>{
 h+=`<div class="catalog-item" onclick="addFromCatalog('${ex.name.replace(/'/g,"\\'")}','${(ex.muscle||'').replace(/'/g,"\\'")}',${!!ex.cardio},${!!ex.bodyweight},${!!ex.checkonly},${!!ex.rounds})">
-<span>${ex.name}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
+<span>${esc(ex.name)}</span><span class="catalog-item-muscle">${ex.muscle||''}</span></div>`;
 });
 h+=`</div>`;
 }
@@ -483,7 +514,7 @@ let prevMax=null;
 for(let j=data.sessions.length-1;j>=0;j--){const ps=data.sessions[j];if(ps.ts>=s.ts)continue;if(ps.exercises[exId]){const pSets=ps.exercises[exId].sets.filter(st=>st.weight);if(pSets.length){prevMax=Math.max(...pSets.map(st=>Number(st.weight)||0));break}}}
 const curMax=Math.max(...exData.sets.map(st=>Number(st.weight)||0));
 let delta=null;if(prevMax!==null&&curMax>0)delta=curMax-prevMax;
-h+=`<div class="history-ex-item"><div class="history-ex-name">${exName}`;
+h+=`<div class="history-ex-item"><div class="history-ex-name">${esc(exName)}`;
 if(delta!==null&&delta!==0)h+=` <span class="history-delta" style="color:${delta>0?'#27AE60':'#E74C3C'}">${delta>0?'+'+delta:delta} ${wUnit}</span>`;
 h+=`</div><div class="history-sets-row">`;
 exData.sets.forEach(st=>{
@@ -491,7 +522,7 @@ let badge;
 if(isCheck)badge='✓ выполнено';
 else if(isRounds)badge=(st.reps||'—')+' кругов';
 else badge=`${st.weight?st.weight+wUnit:'—'}${st.reps?' '+rUnit+st.reps:''}`;
-h+=`<div class="history-set-badge" style="opacity:${st.done?1:0.35}">${badge}</div>`;
+h+=`<div class="history-set-badge" style="opacity:${st.done?1:0.35}">${esc(badge)}</div>`;
 });
 h+=`</div></div>`;
 }
@@ -500,9 +531,12 @@ return h;
 }
 
 function startWorkout(type){
-activeType=type;const wo=WORKOUTS[type];sessionData={};
+if(storageBlocked){alert(storageError);return}
+if(data.draft){showConfirm("Начать новую тренировку вместо черновика?",()=>beginWorkout(type));return}beginWorkout(type)}
+function beginWorkout(type){
+activeType=type;draftId=newId();WORKOUTS[type].exercises=clone(templates[type].exercises);const wo=WORKOUTS[type];sessionData={};
 wo.exercises.forEach(ex=>{sessionData[ex.id]={sets:Array.from({length:ex.sets},()=>({weight:"",reps:"",done:false}))}});
-view="session";render();
+view="session";saveDraft();render();
 }
 
 function updSet(exId,idx,field,val){
@@ -515,13 +549,14 @@ s.done=s.reps!=="";
 }else{
 s.done=s.weight!==""&&s.reps!=="";
 }
-render();
+saveDraft();updateSessionProgress();
 }
+function updateSessionProgress(){const wo=WORKOUTS[activeType];const all=Object.values(sessionData).flatMap(e=>e.sets);const count=all.filter(s=>s.done).length;const p=document.querySelector(".progress-inner"),t=document.querySelector(".progress-text"),b=document.querySelector(".finish-btn");if(p)p.style.width=(all.length?Math.round(count/all.length*100):0)+"%";if(t)t.textContent=count+"/"+all.length+" подходов";if(b){b.disabled=!count;b.style.background=count===all.length?wo.color:"#555";b.style.opacity=count?1:0.5}const checks=document.querySelectorAll(".check-ind");const normal=wo.exercises.filter(e=>!e.checkonly).flatMap(e=>sessionData[e.id].sets);checks.forEach((c,i)=>{const done=normal[i]?.done;c.textContent=done?"✓":"○";c.classList.toggle("done",!!done);c.style.background=done?wo.color:"transparent";c.style.borderColor=done?wo.color:"#333";c.style.color=done?"#fff":"#333"})}
 
 function toggleCheck(exId,idx){
 const s=sessionData[exId].sets[idx];
 s.done=!s.done;
-render();
+saveDraft();render();
 }
 
 function finishWorkout(){
@@ -532,22 +567,24 @@ if(ex.id.startsWith("custom_")){
 customExNames[ex.id]={name:ex.name,cardio:!!ex.cardio,bodyweight:!!ex.bodyweight,checkonly:!!ex.checkonly,rounds:!!ex.rounds};
 }
 });
-data.sessions.push({date:today(),type:activeType,exercises:JSON.parse(JSON.stringify(sessionData)),ts:Date.now()});
-save();view="done";render();
+if(!draftId||!Object.values(sessionData).some(e=>e.sets.some(s=>s.done)))return;
+if(data.sessions.some(s=>s.id===draftId))return;
+const session={id:draftId,date:data.draft?.id===draftId?data.draft.date:today(),type:activeType,exercises:clone(sessionData),ts:Date.now()};
+if(save({...data,sessions:[...data.sessions,session],draft:null})){draftId=null;view="done";render()}
 }
 
-function goHome(){view="home";activeType=null;showCatalog=false;showCustomInput=false;render()}
+function goHome(){if(view==="session"&&!saveDraft())return;view="home";activeType=null;showCatalog=false;showCustomInput=false;render()}
 function goHistory(){view="history";render()}
 
 function addSet(exId){
 sessionData[exId].sets.push({weight:"",reps:"",done:false});
-render();
+saveDraft();render();
 }
 
 function confirmDelSet(exId,idx){
 if(sessionData[exId].sets.length<=1)return;
 showConfirm("Удалить подход "+(idx+1)+"?",function(){
-sessionData[exId].sets.splice(idx,1);
+sessionData[exId].sets.splice(idx,1);saveDraft();
 });
 }
 
@@ -556,12 +593,12 @@ const wo=WORKOUTS[activeType];
 const ex=wo.exercises.find(e=>e.id===exId);
 showConfirm("Удалить «"+(ex?ex.name:"")+"»?",function(){
 wo.exercises=wo.exercises.filter(e=>e.id!==exId);
-delete sessionData[exId];
+delete sessionData[exId];saveDraft();
 });
 }
 
 function addFromCatalog(name,muscle,isCardio,isBw,isCheck,isRounds){
-const id="custom_"+Date.now();
+const id="custom_"+newId();
 const wo=WORKOUTS[activeType];
 const nSets=(isCheck||isRounds)?1:3;
 const rep=isCardio?"8-10 мин":(isRounds?"12":(isCheck?"":"10"));
@@ -569,7 +606,7 @@ const newEx={id:id,name:name,sets:nSets,reps:rep,muscle:muscle,cardio:isCardio,b
 wo.exercises.push(newEx);
 sessionData[id]={sets:Array.from({length:nSets},()=>({weight:"",reps:"",done:false}))};
 customExNames[id]={name:name,cardio:isCardio,bodyweight:isBw,checkonly:isCheck,rounds:isRounds};
-save();
+saveDraft();
 showCatalog=false;showCustomInput=false;render();
 }
 
@@ -592,46 +629,52 @@ let type="вес+повторы";
 if(info.cardio)type="кардио";else if(info.checkonly)type="отметка";else if(info.rounds)type="круги";else if(info.bodyweight)type="собств.вес";
 exs.push({exercise:info.name,type:type,sets:exData.sets.map(st=>({weight:st.weight||null,reps:st.reps||null,done:!!st.done}))});
 }
-return{date:s.date,workout:wo?wo.name:s.type,exercises:exs};
+return{id:s.id,date:s.date,workout:wo?wo.name:s.type,exercises:exs};
 });
 return{
 app:"IRON LOG",
 version:APP_VERSION,
+schemaVersion:2,
 exportedAt:new Date().toISOString(),
 sessions:readable,
-raw:{data:data,customExNames:customExNames}
+raw:{data:{...data,customExNames:undefined},customExNames:customExNames}
 };
 }
 
-async function exportData(){
-const json=JSON.stringify(buildExport(),null,2);
-const fname="iron-log-backup-"+today()+".json";
-try{
-const file=new File([json],fname,{type:"application/json"});
-if(navigator.canShare&&navigator.canShare({files:[file]})){
-await navigator.share({files:[file],title:"IRON LOG backup"});
-return;
+function buildCsv(from="",to=""){
+ const rows=[["session_id","date","timestamp_ms","workout_type","exercise_id","exercise","kind","set_number","weight_or_speed","weight_unit","reps_or_duration","reps_unit","done"]];
+ const sessions=[...data.sessions].sort((a,b)=>a.ts-b.ts).filter(s=>(!from||s.date>=from)&&(!to||s.date<=to));
+ for(const s of sessions)for(const [id,ex] of Object.entries(s.exercises)){const i=getExName(id);const kind=i.cardio?"cardio":i.checkonly?"check":i.rounds?"rounds":i.bodyweight?"bodyweight":"strength";
+ ex.sets.forEach((st,k)=>rows.push([s.id,s.date,s.ts,s.type,id,i.name,kind,k+1,st.weight,i.cardio?"km/h":kind==="strength"?"kg":"",st.reps,i.cardio?"min":i.rounds?"rounds":i.checkonly?"":"reps",st.done?1:0]));}
+ const cell=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+ // Protect text columns from spreadsheet formula execution.
+ for(const row of rows.slice(1))if(/^[\s]*[=+\-@]/.test(row[5]))row[5]="'"+row[5];
+ return "\uFEFF"+rows.map(row=>row.map(cell).join(",")).join("\r\n");
 }
-}catch(e){/* пользователь отменил или share недоступен — идём в копирование */}
-try{
-await navigator.clipboard.writeText(json);
-showConfirm("История скопирована в буфер обмена. Вставь её в чат или в Заметки.",function(){});
-return;
-}catch(e){}
-// финальный откат — показать текст для ручного копирования
-showImport=true;render();
-setTimeout(function(){const t=document.getElementById("import-text");if(t){t.value=json;t.focus();t.select()}},50);
+async function deliverFile(content,name,type){
+ try{const file=new File([content],name,{type});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}
+ catch(e){if(e.name==="AbortError")return}
+ try{const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return}catch(e){}
+ try{await navigator.clipboard.writeText(content);alert("Файл не удалось отправить. Данные скопированы в буфер обмена.");return}catch(e){}
+ alert("Не удалось экспортировать файл. Повторите экспорт.");
 }
-
+function exportData(){if(storageBlocked){alert(storageError);return}if(view==="session"&&!saveDraft())return;return deliverFile(JSON.stringify(buildExport(),null,2),"iron-log-backup-"+today()+".json","application/json")}
+function exportCsv(from="",to=""){if(storageBlocked){alert(storageError);return}if((from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to)){alert("Проверьте даты периода.");return}return deliverFile(buildCsv(from,to),"iron-log-"+(from||"all")+"_"+(to||"all")+".csv","text/csv;charset=utf-8")}
+function hasPreviousBackup(){try{return !!localStorage.getItem(PREIMPORT)}catch(e){return false}}
+function exportPrevious(){try{const content=localStorage.getItem(PREIMPORT);if(content)return deliverFile(content,"iron-log-before-import-"+today()+".json","application/json")}catch(e){alert("Резервный файл недоступен.")}}
 function applyImport(obj){
-let d=null,cn=null;
-if(obj&&obj.raw&&obj.raw.data){d=obj.raw.data;cn=obj.raw.customExNames||{}}
-else if(obj&&obj.data&&Array.isArray(obj.data.sessions)){d=obj.data;cn=obj.customExNames||{}}
-else if(obj&&Array.isArray(obj.sessions)&&obj.sessions.length&&obj.sessions[0].ts){d=obj;cn=obj.customExNames||{}}
-if(!d||!Array.isArray(d.sessions)){alert("Не похоже на файл бэкапа IRON LOG.");return}
-showConfirm("Заменить текущую историю ("+data.sessions.length+" трен.) данными из бэкапа ("+d.sessions.length+" трен.)?",function(){
-data=d;customExNames=cn;expandedMonths=null;save();showImport=false;view="home";render();
-});
+ if(storageBlocked){alert(storageError);return false}
+ let d=null,cn=null;
+ if(obj&&obj.raw&&obj.raw.data){d=obj.raw.data;cn=obj.raw.customExNames??d.customExNames??{}}
+ else if(obj&&obj.data&&Array.isArray(obj.data.sessions)){d=obj.data;cn=obj.customExNames??d.customExNames??{}}
+ else if(obj&&Array.isArray(obj.sessions)){d=obj;cn=obj.customExNames??{}}
+ if(!validData(d,cn)){alert("Неверная структура резервного файла IRON LOG. Текущие данные не изменены.");return false}
+ d=withIds(clone(d));cn=clone(cn);
+ showConfirm("Заменить текущую историю ("+data.sessions.length+" трен.) данными из бэкапа ("+d.sessions.length+" трен.)? Перед заменой сохранится локальная копия.",function(){
+ try{const backup=JSON.stringify(buildExport());localStorage.setItem(PREIMPORT,backup);if(localStorage.getItem(PREIMPORT)!==backup)throw Error("verify")}catch(e){alert("Не удалось сохранить копию до импорта. Импорт отменён.");return}
+ if(save(d,cn)){expandedMonths=null;showImport=false;view="home";activeType=null;draftId=null}
+ });
+ return true;
 }
 
 function importFromText(){
